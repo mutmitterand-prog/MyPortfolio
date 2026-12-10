@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Published public portfolio configuration including profile, project overrides, showreel overrides, timeline, and testimonials.",
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "object",
+          "description": "Public profile metadata, section visibility switches, and asset URLs."
+        },
+        "projectOverrides": {
+          "type": "object",
+          "description": "Map of project overrides keyed by built-in project ID."
+        },
+        "customProjects": {
+          "type": "array",
+          "description": "Custom-created project cards added from the Admin drawer."
+        },
+        "showreelOverrides": {
+          "type": "object",
+          "description": "Map of showreel overrides keyed by built-in reel ID."
+        },
+        "customShowreels": {
+          "type": "array",
+          "description": "Custom-created motion design video cards."
+        },
+        "timelineOverrides": {
+          "type": "object",
+          "description": "Map of timeline item overrides."
+        },
+        "testimonialOverrides": {
+          "type": "object",
+          "description": "Map of testimonial overrides."
+        },
+        "serviceOverrides": {
+          "type": "object",
+          "description": "Visibility toggles for services."
+        },
+        "expertiseOverrides": {
+          "type": "object",
+          "description": "Visibility toggles for expertise domains."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the verified owner who last published."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when published."
+        }
+      },
+      "required": ["profile", "updatedBy", "updatedAt"]
+    },
+    "BookedSlot": {
+      "title": "BookedSlot",
+      "description": "Public non-PII calendar slot lock preventing double-booking.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "slot": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "minLength": 5,
+          "maxLength": 5
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dateKey", "slot", "createdAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Private visitor booking request containing PII, readable only by verified admin.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "slot": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "minLength": 5,
+          "maxLength": 5
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "visitorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "visitorEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dateKey", "slot", "timezone", "visitorName", "visitorEmail", "createdAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Private visitor contact form submission containing PII, readable only by verified admin.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "email", "subject", "message", "createdAt"]
+    },
+    "HallOfFameEntry": {
+      "title": "HallOfFameEntry",
+      "description": "Public challenge leaderboard score submitted after solving production debug bugs.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "score": {
+          "type": "number"
+        },
+        "solvedCount": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "role", "score", "solvedCount", "durationSeconds", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/site/{docId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Public portfolio configuration document (site/public)."
+    },
+    "/bookedSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/BookedSlot" },
+      "description": "Public non-PII slot availability lock documents."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Private visitor booking requests restricted to admin reads."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Private contact messages restricted to admin reads."
+    },
+    "/hallOfFame/{entryId}": {
+      "schema": { "$ref": "#/entities/HallOfFameEntry" },
+      "description": "Public challenge leaderboard scores."
+    }
+  }
+}

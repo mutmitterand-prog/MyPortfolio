@@ -1,0 +1,233 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isEmailVerified()
+        && request.auth.token.email == 'mutmitterand@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner()
+        || (isEmailVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // 3. Entity Validators (Anti-Update-Gap & Boundary Guards)
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll(['profile', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'profile',
+          'projectOverrides',
+          'customProjects',
+          'showreelOverrides',
+          'customShowreels',
+          'timelineOverrides',
+          'testimonialOverrides',
+          'serviceOverrides',
+          'expertiseOverrides',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.profile is map
+        && data.updatedBy is string
+        && data.updatedBy == request.auth.uid
+        && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp
+        && (!('projectOverrides' in data) || data.projectOverrides is map)
+        && (!('customProjects' in data) || (data.customProjects is list && data.customProjects.size() <= 20 && (data.customProjects.size() == 0 || data.customProjects[0] is map)))
+        && (!('showreelOverrides' in data) || data.showreelOverrides is map)
+        && (!('customShowreels' in data) || (data.customShowreels is list && data.customShowreels.size() <= 20 && (data.customShowreels.size() == 0 || data.customShowreels[0] is map)))
+        && (!('timelineOverrides' in data) || data.timelineOverrides is map)
+        && (!('testimonialOverrides' in data) || data.testimonialOverrides is map)
+        && (!('serviceOverrides' in data) || data.serviceOverrides is map)
+        && (!('expertiseOverrides' in data) || data.expertiseOverrides is map);
+    }
+
+    function isValidBookedSlot(data, slotId) {
+      return data.keys().hasAll(['dateKey', 'slot', 'createdAt'])
+        && data.keys().hasOnly(['dateKey', 'slot', 'createdAt'])
+        && data.dateKey is string
+        && data.dateKey.size() == 10
+        && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.slot is string
+        && data.slot.size() == 5
+        && data.slot.matches('^\\d{2}:\\d{2}$')
+        && slotId == data.dateKey + '_' + data.slot[0:2] + '-' + data.slot[3:5]
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['dateKey', 'slot', 'timezone', 'visitorName', 'visitorEmail', 'createdAt'])
+        && data.keys().hasOnly(['dateKey', 'slot', 'timezone', 'visitorName', 'visitorEmail', 'topic', 'createdAt'])
+        && data.dateKey is string
+        && data.dateKey.size() == 10
+        && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.slot is string
+        && data.slot.size() == 5
+        && data.slot.matches('^\\d{2}:\\d{2}$')
+        && data.timezone is string
+        && data.timezone.size() >= 1
+        && data.timezone.size() <= 64
+        && data.visitorName is string
+        && data.visitorName.size() >= 2
+        && data.visitorName.size() <= 80
+        && data.visitorEmail is string
+        && data.visitorEmail.size() >= 5
+        && data.visitorEmail.size() <= 120
+        && data.visitorEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$')
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 240))
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['name', 'email', 'subject', 'message', 'createdAt'])
+        && data.keys().hasOnly(['name', 'email', 'subject', 'message', 'createdAt'])
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 80
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 120
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$')
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 120
+        && data.message is string
+        && data.message.size() >= 5
+        && data.message.size() <= 2000
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidHallOfFameEntry(data) {
+      return data.keys().hasAll(['name', 'role', 'score', 'solvedCount', 'durationSeconds', 'createdAt'])
+        && data.keys().hasOnly(['name', 'role', 'score', 'solvedCount', 'durationSeconds', 'createdAt'])
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 40
+        && data.role is string
+        && data.role.size() >= 3
+        && data.role.size() <= 80
+        && data.score is int
+        && data.score >= 100
+        && data.score <= 1080
+        && data.solvedCount is int
+        && data.solvedCount >= 1
+        && data.solvedCount <= 6
+        && data.durationSeconds is int
+        && data.durationSeconds >= 1
+        && data.durationSeconds <= 86400
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    // 4. Collection Rules
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    match /site/{docId} {
+      allow get: if isValidId(docId) && docId == 'public';
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && docId == 'public'
+        && isValidSiteConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(docId)
+        && docId == 'public'
+        && isValidSiteConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'profile',
+          'projectOverrides',
+          'customProjects',
+          'showreelOverrides',
+          'customShowreels',
+          'timelineOverrides',
+          'testimonialOverrides',
+          'serviceOverrides',
+          'expertiseOverrides',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId) && docId == 'public';
+    }
+
+    // Split non-PII slot availability lock collection
+    match /bookedSlots/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if true;
+      allow create: if isValidId(slotId)
+        && isValidBookedSlot(incoming(), slotId)
+        && existsAfter(/databases/$(database)/documents/bookings/$(slotId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(slotId);
+    }
+
+    // Private visitor booking details (PII isolated to admin reads)
+    match /bookings/{bookingId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(bookingId)
+        && isValidBooking(incoming())
+        && existsAfter(/databases/$(database)/documents/bookedSlots/$(bookingId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // Private visitor contact messages (PII isolated to admin reads)
+    match /contactMessages/{messageId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(messageId) && isValidContactMessage(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // Public Challenge leaderboard
+    match /hallOfFame/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if true;
+      allow create: if isValidId(entryId) && isValidHallOfFameEntry(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+  }
+}
