@@ -17,9 +17,12 @@ import {
   Trash2,
   Film,
   ImagePlus,
+  ExternalLink,
 } from 'lucide-react';
+import { PROFILE_CONFIG } from '../config/portfolioConfig';
 import { usePortfolio } from '../context/PortfolioContext';
 import { useBodyScrollLock } from '../hooks/usePortfolioHooks';
+import { compressImageFile } from '../utils/imageOptimizer';
 import { OwnerInboxTab } from './OwnerInboxTab';
 
 type CustomizerTab =
@@ -115,7 +118,9 @@ export function CustomizerDrawer() {
     toastMessage,
     firebaseUser,
     isOwnerAuthenticated,
+    isEmbeddedIframe,
     signInOwnerWithGoogle,
+    signInOwnerWithRedirect,
     signOutOwner,
   } = usePortfolio();
 
@@ -223,6 +228,17 @@ export function CustomizerDrawer() {
     notify('Connecté avec Google · Synchronisation Cloud active.');
   };
 
+  const handleGoogleRedirectLogin = async () => {
+    if (googleSigningIn) return;
+    setGoogleSigningIn(true);
+    setAuthError(null);
+    const res = await signInOwnerWithRedirect();
+    if (!res.ok) {
+      setGoogleSigningIn(false);
+      setAuthError(res.error || 'Connexion Google impossible.');
+    }
+  };
+
   const handlePublishToServer = async () => {
     if (!isUnlocked || publishing) return;
     setPublishing(true);
@@ -250,25 +266,29 @@ export function CustomizerDrawer() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5_000_000) {
-      notify('Image trop lourde (max 5 Mo).');
+    if (file.size > 15_000_000) {
+      notify('Image trop lourde (max 15 Mo).');
       return;
     }
-    const uploadedUrl = await uploadMediaToServer(file, 'profile-portrait');
-    if (uploadedUrl) {
-      updateProfile({ portraitImage: uploadedUrl });
-      notify('Photo enregistrée (cliquez sur Publier puis Partager).');
-      return;
-    }
-    if (file.size <= 900_000) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          updateProfile({ portraitImage: reader.result });
-          notify('Photo mise à jour localement (pour le cloud Netlify, utilisez une URL https://...).');
-        }
-      };
-      reader.readAsDataURL(file);
+    setUploadingKey('profile-portrait');
+    try {
+      const optimized = await compressImageFile(file, {
+        maxDimension: 760,
+        maxDataUrlLength: 135_000,
+      });
+      const shouldSyncAvatar =
+        !profile.avatarImage ||
+        profile.avatarImage === PROFILE_CONFIG.avatarImage ||
+        profile.avatarImage.startsWith('/uploads/');
+      updateProfile({
+        portraitImage: optimized,
+        ...(shouldSyncAvatar ? { avatarImage: optimized } : {}),
+      });
+      notify('Photo prête ! Cliquez sur Publier en bas pour l’enregistrer partout.');
+    } catch {
+      notify('Impossible de traiter cette image. Essayez un fichier JPG, PNG ou WebP.');
+    } finally {
+      setUploadingKey(null);
     }
   };
 
@@ -276,25 +296,22 @@ export function CustomizerDrawer() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5_000_000) {
-      notify('Image trop lourde (max 5 Mo).');
+    if (file.size > 15_000_000) {
+      notify('Image trop lourde (max 15 Mo).');
       return;
     }
-    const uploadedUrl = await uploadMediaToServer(file, 'profile-avatar');
-    if (uploadedUrl) {
-      updateProfile({ avatarImage: uploadedUrl });
-      notify('Avatar enregistré (cliquez sur Publier puis Partager).');
-      return;
-    }
-    if (file.size <= 900_000) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          updateProfile({ avatarImage: reader.result });
-          notify('Avatar mis à jour localement (pour le cloud Netlify, utilisez une URL https://...).');
-        }
-      };
-      reader.readAsDataURL(file);
+    setUploadingKey('profile-avatar');
+    try {
+      const optimized = await compressImageFile(file, {
+        maxDimension: 280,
+        maxDataUrlLength: 45_000,
+      });
+      updateProfile({ avatarImage: optimized });
+      notify('Photo du bandeau prête ! Cliquez sur Publier pour l’enregistrer partout.');
+    } catch {
+      notify('Impossible de traiter cette image.');
+    } finally {
+      setUploadingKey(null);
     }
   };
 
@@ -302,25 +319,23 @@ export function CustomizerDrawer() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5_000_000) {
-      notify('Logo trop lourd (max 5 Mo).');
+    if (file.size > 10_000_000) {
+      notify('Logo trop lourd (max 10 Mo).');
       return;
     }
-    const uploadedUrl = await uploadMediaToServer(file, 'profile-logo');
-    if (uploadedUrl) {
-      updateProfile({ logoImage: uploadedUrl });
-      notify('Logo enregistré (cliquez sur Publier puis Partager).');
-      return;
-    }
-    if (file.size <= 900_000) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          updateProfile({ logoImage: reader.result });
-          notify('Logo mis à jour localement (pour le cloud Netlify, utilisez une URL https://...).');
-        }
-      };
-      reader.readAsDataURL(file);
+    setUploadingKey('profile-logo');
+    try {
+      const optimized = await compressImageFile(file, {
+        maxDimension: 320,
+        maxDataUrlLength: 55_000,
+        preserveAlpha: true,
+      });
+      updateProfile({ logoImage: optimized });
+      notify('Logo prêt ! Cliquez sur Publier pour l’enregistrer partout.');
+    } catch {
+      notify('Impossible de traiter ce logo.');
+    } finally {
+      setUploadingKey(null);
     }
   };
 
@@ -344,7 +359,7 @@ export function CustomizerDrawer() {
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (!ct.includes('application/json')) {
         notify(
-          'Téléversement direct indisponible sur hébergement statique : collez un lien image/vidéo https://...'
+          'Téléversement vidéo direct indisponible sur Netlify : collez un lien YouTube, Vimeo ou .mp4'
         );
         return null;
       }
@@ -366,14 +381,22 @@ export function CustomizerDrawer() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5_000_000) {
-      notify('Photo trop lourde (max 5 Mo).');
+    if (file.size > 15_000_000) {
+      notify('Photo trop lourde (max 15 Mo).');
       return;
     }
-    const uploadedUrl = await uploadMediaToServer(file, `proj-img-${projectId}`);
-    if (uploadedUrl) {
-      updateProjectOverride(projectId, { image: uploadedUrl });
-      notify('Photo du projet importée (cliquez sur Publier pour l’enregistrer).');
+    setUploadingKey(`proj-img-${projectId}`);
+    try {
+      const optimized = await compressImageFile(file, {
+        maxDimension: 840,
+        maxDataUrlLength: 85_000,
+      });
+      updateProjectOverride(projectId, { image: optimized });
+      notify('Photo du projet prête ! Cliquez sur Publier pour l’enregistrer.');
+    } catch {
+      notify('Impossible de traiter cette photo de projet.');
+    } finally {
+      setUploadingKey(null);
     }
   };
 
@@ -411,14 +434,22 @@ export function CustomizerDrawer() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5_000_000) {
-      notify('Miniature trop lourde (max 5 Mo).');
+    if (file.size > 15_000_000) {
+      notify('Miniature trop lourde (max 15 Mo).');
       return;
     }
-    const uploadedUrl = await uploadMediaToServer(file, `reel-img-${reelId}`);
-    if (uploadedUrl) {
-      updateShowreelOverride(reelId, { posterImage: uploadedUrl });
-      notify('Miniature importée (cliquez sur Publier pour l’enregistrer).');
+    setUploadingKey(`reel-img-${reelId}`);
+    try {
+      const optimized = await compressImageFile(file, {
+        maxDimension: 840,
+        maxDataUrlLength: 85_000,
+      });
+      updateShowreelOverride(reelId, { posterImage: optimized });
+      notify('Miniature prête ! Cliquez sur Publier pour l’enregistrer.');
+    } catch {
+      notify('Impossible de traiter cette miniature.');
+    } finally {
+      setUploadingKey(null);
     }
   };
 
@@ -675,6 +706,27 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                         : 'Connexion avec Google (mutmitterand@gmail.com)'}
                     </span>
                   </button>
+
+                  {isEmbeddedIframe ? (
+                    <a
+                      href={typeof window !== 'undefined' ? window.location.href : '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#161b22] px-4 py-2.5 text-[11px] font-semibold text-white/85 transition-colors hover:border-[#f0b90b] hover:text-[#f0b90b]"
+                    >
+                      <ExternalLink className="size-3.5" aria-hidden="true" />
+                      <span>Ouvrir dans un nouvel onglet (si la fenêtre se ferme)</span>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={googleSigningIn}
+                      onClick={handleGoogleRedirectLogin}
+                      className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#161b22] px-4 py-2.5 text-[11px] font-semibold text-white/80 transition-colors hover:border-[#f0b90b] hover:text-[#f0b90b] disabled:opacity-60"
+                    >
+                      <span>Connexion par redirection (si la popup se ferme)</span>
+                    </button>
+                  )}
 
                   <div className="my-5 flex items-center gap-3">
                     <span className="h-px flex-1 bg-white/10" />
@@ -1089,20 +1141,45 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                       </div>
 
                       <div>
-                        <label className="block font-mono text-[11px] text-white/70">
-                          Photo principale (Bannière d’accueil)
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block font-mono text-[11px] text-white/70">
+                            Photo principale (Bannière d’accueil)
+                          </label>
+                          {profile.portraitImage.startsWith('data:') && (
+                            <button
+                              type="button"
+                              onClick={() => updateProfile({ portraitImage: '' })}
+                              className="font-mono text-[10px] text-white/55 hover:text-red-300"
+                            >
+                              Retirer / saisir URL
+                            </button>
+                          )}
+                        </div>
                         <div className="mt-1 flex items-center gap-2">
+                          {profile.portraitImage && (
+                            <img
+                              src={profile.portraitImage}
+                              alt=""
+                              className="size-9 shrink-0 rounded-lg border border-white/15 object-cover object-top"
+                            />
+                          )}
                           <input
                             type="text"
-                            value={profile.portraitImage}
+                            value={
+                              profile.portraitImage.startsWith('data:')
+                                ? 'Photo importée (prête pour le cloud)'
+                                : profile.portraitImage
+                            }
+                            readOnly={profile.portraitImage.startsWith('data:')}
                             onChange={(e) => updateProfile({ portraitImage: e.target.value })}
                             placeholder="https://..."
                             className="w-full rounded-lg border border-white/15 bg-[#0d1117] px-3 py-2 text-xs text-[#fafafa] focus:border-[#f0b90b] focus:outline-none"
                           />
                           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1e2026] px-3 py-2 text-xs font-semibold text-[#f0b90b] hover:bg-[#2a2d36] whitespace-nowrap shrink-0">
                             <Upload className="size-3.5" aria-hidden="true" />
-                            <span>Importer</span>
+                            <span>
+                              {uploadingKey === 'profile-portrait' ? 'Envoi...' : 'Importer'}
+                            </span>
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
@@ -1174,20 +1251,45 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                       </div>
 
                       <div>
-                        <label className="block font-mono text-[11px] text-white/70">
-                          Photo du bandeau en haut (cercle animé)
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block font-mono text-[11px] text-white/70">
+                            Photo du bandeau en haut (cercle animé)
+                          </label>
+                          {profile.avatarImage.startsWith('data:') && (
+                            <button
+                              type="button"
+                              onClick={() => updateProfile({ avatarImage: '' })}
+                              className="font-mono text-[10px] text-white/55 hover:text-red-300"
+                            >
+                              Retirer / saisir URL
+                            </button>
+                          )}
+                        </div>
                         <div className="mt-1 flex items-center gap-2">
+                          {profile.avatarImage && (
+                            <img
+                              src={profile.avatarImage}
+                              alt=""
+                              className="size-9 shrink-0 rounded-full border border-white/15 object-cover object-top"
+                            />
+                          )}
                           <input
                             type="text"
-                            value={profile.avatarImage}
+                            value={
+                              profile.avatarImage.startsWith('data:')
+                                ? 'Avatar importé (prêt pour le cloud)'
+                                : profile.avatarImage
+                            }
+                            readOnly={profile.avatarImage.startsWith('data:')}
                             onChange={(e) => updateProfile({ avatarImage: e.target.value })}
                             placeholder="https://..."
                             className="w-full rounded-lg border border-white/15 bg-[#0d1117] px-3 py-2 text-xs text-[#fafafa] focus:border-[#f0b90b] focus:outline-none"
                           />
                           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1e2026] px-3 py-2 text-xs font-semibold text-[#f0b90b] hover:bg-[#2a2d36] whitespace-nowrap shrink-0">
                             <Upload className="size-3.5" aria-hidden="true" />
-                            <span>Avatar</span>
+                            <span>
+                              {uploadingKey === 'profile-avatar' ? 'Envoi...' : 'Avatar'}
+                            </span>
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
@@ -1199,20 +1301,45 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                       </div>
 
                       <div>
-                        <label className="block font-mono text-[11px] text-white/70">
-                          Logo de marque (Intro, Portrait &amp; Pied de page)
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block font-mono text-[11px] text-white/70">
+                            Logo de marque (Intro, Portrait &amp; Pied de page)
+                          </label>
+                          {profile.logoImage.startsWith('data:') && (
+                            <button
+                              type="button"
+                              onClick={() => updateProfile({ logoImage: '' })}
+                              className="font-mono text-[10px] text-white/55 hover:text-red-300"
+                            >
+                              Retirer / saisir URL
+                            </button>
+                          )}
+                        </div>
                         <div className="mt-1 flex items-center gap-2">
+                          {profile.logoImage && (
+                            <img
+                              src={profile.logoImage}
+                              alt=""
+                              className="size-9 shrink-0 rounded-lg border border-white/15 bg-[#0d1117] object-contain p-0.5"
+                            />
+                          )}
                           <input
                             type="text"
-                            value={profile.logoImage}
+                            value={
+                              profile.logoImage.startsWith('data:')
+                                ? 'Logo importé (prêt pour le cloud)'
+                                : profile.logoImage
+                            }
+                            readOnly={profile.logoImage.startsWith('data:')}
                             onChange={(e) => updateProfile({ logoImage: e.target.value })}
                             placeholder="https://..."
                             className="w-full rounded-lg border border-white/15 bg-[#0d1117] px-3 py-2 text-xs text-[#fafafa] focus:border-[#f0b90b] focus:outline-none"
                           />
                           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1e2026] px-3 py-2 text-xs font-semibold text-[#f0b90b] hover:bg-[#2a2d36] whitespace-nowrap shrink-0">
                             <Upload className="size-3.5" aria-hidden="true" />
-                            <span>Logo</span>
+                            <span>
+                              {uploadingKey === 'profile-logo' ? 'Envoi...' : 'Logo'}
+                            </span>
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
@@ -1801,11 +1928,16 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                                 )}
                                 <input
                                   type="text"
-                                  value={p.image ?? ''}
+                                  value={
+                                    p.image?.startsWith('data:')
+                                      ? 'Photo importée (prête pour le cloud)'
+                                      : p.image ?? ''
+                                  }
+                                  readOnly={Boolean(p.image?.startsWith('data:'))}
                                   onChange={(e) =>
                                     updateProjectOverride(p.id, { image: e.target.value })
                                   }
-                                  placeholder="URL de la photo ou cliquez Importer..."
+                                  placeholder="URL de la photo ou cliquez Photo..."
                                   className="w-full rounded-lg border border-white/15 bg-[#0d1117] px-2.5 py-1.5 text-xs text-[#fafafa] focus:border-[#f0b90b] focus:outline-none"
                                 />
                                 <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#1e2026] px-2.5 py-1.5 text-xs font-semibold text-[#f0b90b] hover:bg-[#2a2d36] whitespace-nowrap shrink-0">
@@ -2104,9 +2236,20 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                             </div>
 
                             <div className="rounded-lg border border-white/10 bg-[#161b22]/60 p-2.5">
-                              <label className="block font-mono text-[10px] text-white/65">
-                                Miniature / Image de couverture (optionnel)
-                              </label>
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="block font-mono text-[10px] text-white/65">
+                                  Miniature / Image de couverture (optionnel)
+                                </label>
+                                {reel.posterImage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateShowreelOverride(reel.id, { posterImage: '' })}
+                                    className="font-mono text-[10px] text-white/55 hover:text-red-300"
+                                  >
+                                    Retirer
+                                  </button>
+                                )}
+                              </div>
                               <div className="mt-1.5 flex items-center gap-2">
                                 {reel.posterImage && (
                                   <img
@@ -2117,7 +2260,12 @@ export const PROJECTS_LIST = ${JSON.stringify(projects, null, 2)};`;
                                 )}
                                 <input
                                   type="text"
-                                  value={reel.posterImage ?? ''}
+                                  value={
+                                    reel.posterImage?.startsWith('data:')
+                                      ? 'Miniature importée (prête pour le cloud)'
+                                      : reel.posterImage ?? ''
+                                  }
+                                  readOnly={Boolean(reel.posterImage?.startsWith('data:'))}
                                   onChange={(e) =>
                                     updateShowreelOverride(reel.id, {
                                       posterImage: e.target.value,

@@ -1,7 +1,9 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -223,7 +225,9 @@ interface PortfolioContextValue {
   firebaseUser: User | null;
   authReady: boolean;
   isOwnerAuthenticated: boolean;
+  isEmbeddedIframe: boolean;
   signInOwnerWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  signInOwnerWithRedirect: () => Promise<{ ok: boolean; error?: string }>;
   signOutOwner: () => Promise<void>;
 }
 
@@ -292,9 +296,43 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
+  const isEmbeddedIframe =
+    typeof window !== 'undefined' &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
   // Test Firestore connectivity & monitor Firebase Auth owner state
   useEffect(() => {
     void testFirestoreConnection();
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!result?.user) return;
+        if (!isVerifiedOwnerUser(result.user)) {
+          const attemptedEmail = result.user.email || '';
+          await signOut(auth);
+          setToastMessage(
+            `Accès réservé à ${OWNER_EMAIL} (compte utilisé : ${attemptedEmail || 'inconnu'}).`
+          );
+          return;
+        }
+        setCustomizerOpen(true);
+        setToastMessage('Connecté avec Google · Synchronisation Cloud active.');
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/unauthorized-domain') {
+          const host = typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+          setToastMessage(
+            `Domaine « ${host} » non autorisé dans Firebase Auth (Console Firebase > Authentication > Paramètres > Domaines autorisés).`
+          );
+        }
+      });
+
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
@@ -655,13 +693,26 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
       return { ok: true };
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user') {
-        return { ok: false, error: 'Fenêtre de connexion fermée avant validation.' };
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        if (isEmbeddedIframe) {
+          return {
+            ok: false,
+            error:
+              'L’aperçu intégré bloque ou ferme la fenêtre Google. Cliquez sur « Ouvrir dans un nouvel onglet » ci-dessous puis reconnectez-vous.',
+          };
+        }
+        return {
+          ok: false,
+          error:
+            'Fenêtre de connexion fermée avant validation. Réessayez ou utilisez « Connexion par redirection » ci-dessous.',
+        };
       }
       if (code === 'auth/popup-blocked') {
         return {
           ok: false,
-          error: 'Popup bloquée par le navigateur — autorisez les popups ou utilisez votre jeton.',
+          error: isEmbeddedIframe
+            ? 'Popup bloquée dans l’aperçu. Ouvrez le portfolio dans un nouvel onglet ci-dessous.'
+            : 'Popup bloquée par le navigateur — utilisez « Connexion par redirection » ci-dessous.',
         };
       }
       if (code === 'auth/unauthorized-domain') {
@@ -671,7 +722,41 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
           error: `Domaine « ${host} » non autorisé dans Firebase Auth. Ajoutez-le dans Firebase Console > Authentication > Paramètres > Domaines autorisés.`,
         };
       }
-      return { ok: false, error: 'Impossible de finaliser la connexion Google.' };
+      return {
+        ok: false,
+        error: code
+          ? `Impossible de finaliser la connexion Google (${code}).`
+          : 'Impossible de finaliser la connexion Google.',
+      };
+    }
+  };
+
+  const signInOwnerWithRedirect = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (isEmbeddedIframe) {
+      return {
+        ok: false,
+        error:
+          'La connexion par redirection nécessite un onglet complet. Cliquez sur « Ouvrir dans un nouvel onglet ».',
+      };
+    }
+    try {
+      await signInWithRedirect(auth, googleProvider);
+      return { ok: true };
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+        return {
+          ok: false,
+          error: `Domaine « ${host} » non autorisé dans Firebase Auth. Ajoutez-le dans Firebase Console > Authentication > Paramètres > Domaines autorisés.`,
+        };
+      }
+      return {
+        ok: false,
+        error: code
+          ? `Impossible de lancer la redirection Google (${code}).`
+          : 'Impossible de lancer la redirection Google.',
+      };
     }
   };
 
@@ -904,7 +989,9 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         firebaseUser,
         authReady,
         isOwnerAuthenticated,
+        isEmbeddedIframe,
         signInOwnerWithGoogle,
+        signInOwnerWithRedirect,
         signOutOwner,
       }}
     >

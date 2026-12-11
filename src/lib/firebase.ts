@@ -105,10 +105,26 @@ export function isVerifiedOwnerUser(user: User | null | undefined): boolean {
   );
 }
 
-function stripDataUriOrUndefined(value: unknown, fallback = ''): string {
+const MAX_INLINE_IMAGE_LEN = 240_000;
+
+function sanitizeCloudAssetValue(
+  value: unknown,
+  fallback = '',
+  allowCompactImage = false
+): string {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.startsWith('data:')) return fallback;
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith('data:')) {
+    if (
+      allowCompactImage &&
+      trimmed.length <= MAX_INLINE_IMAGE_LEN &&
+      /^data:image\/(png|jpeg|jpg|webp|avif|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+    ) {
+      return trimmed;
+    }
+    return fallback;
+  }
   return trimmed;
 }
 
@@ -158,19 +174,22 @@ export function buildFirestoreSiteConfigPayload(
 ): FirestoreSiteConfigPayload {
   const cleanProfile = removeUndefinedDeep({
     ...input.profile,
-    portraitImage: stripDataUriOrUndefined(
+    portraitImage: sanitizeCloudAssetValue(
       input.profile.portraitImage,
-      PROFILE_CONFIG.portraitImage
+      PROFILE_CONFIG.portraitImage,
+      true
     ),
-    avatarImage: stripDataUriOrUndefined(
+    avatarImage: sanitizeCloudAssetValue(
       input.profile.avatarImage,
-      PROFILE_CONFIG.avatarImage
+      PROFILE_CONFIG.avatarImage,
+      true
     ),
-    logoImage: stripDataUriOrUndefined(
+    logoImage: sanitizeCloudAssetValue(
       input.profile.logoImage,
-      PROFILE_CONFIG.logoImage
+      PROFILE_CONFIG.logoImage,
+      true
     ),
-    cvUrl: stripDataUriOrUndefined(input.profile.cvUrl, ''),
+    cvUrl: sanitizeCloudAssetValue(input.profile.cvUrl, '', false),
   });
 
   const cleanProjectMap = (map: Record<string, unknown>) => {
@@ -180,8 +199,10 @@ export function buildFirestoreSiteConfigPayload(
       const e = entry as Record<string, unknown>;
       out[id] = removeUndefinedDeep({
         ...e,
-        image: e.image !== undefined ? stripDataUriOrUndefined(e.image, '') : undefined,
-        videoUrl: e.videoUrl !== undefined ? stripDataUriOrUndefined(e.videoUrl, '') : undefined,
+        image:
+          e.image !== undefined ? sanitizeCloudAssetValue(e.image, '', true) : undefined,
+        videoUrl:
+          e.videoUrl !== undefined ? sanitizeCloudAssetValue(e.videoUrl, '', false) : undefined,
       });
     }
     return out;
@@ -195,10 +216,12 @@ export function buildFirestoreSiteConfigPayload(
       out[id] = removeUndefinedDeep({
         ...e,
         posterImage:
-          e.posterImage !== undefined ? stripDataUriOrUndefined(e.posterImage, '') : undefined,
+          e.posterImage !== undefined
+            ? sanitizeCloudAssetValue(e.posterImage, '', true)
+            : undefined,
         videoPlaceholder:
           e.videoPlaceholder !== undefined
-            ? stripDataUriOrUndefined(e.videoPlaceholder, '')
+            ? sanitizeCloudAssetValue(e.videoPlaceholder, '', false)
             : undefined,
       });
     }
@@ -208,20 +231,20 @@ export function buildFirestoreSiteConfigPayload(
   const cleanCustomProjects = input.customProjects.slice(0, 20).map((p) =>
     removeUndefinedDeep({
       ...p,
-      image: stripDataUriOrUndefined(p.image, ''),
-      videoUrl: stripDataUriOrUndefined(p.videoUrl, ''),
+      image: sanitizeCloudAssetValue(p.image, '', true),
+      videoUrl: sanitizeCloudAssetValue(p.videoUrl, '', false),
     })
   );
 
   const cleanCustomShowreels = input.customShowreels.slice(0, 20).map((s) =>
     removeUndefinedDeep({
       ...s,
-      posterImage: stripDataUriOrUndefined(s.posterImage, ''),
-      videoPlaceholder: stripDataUriOrUndefined(s.videoPlaceholder, ''),
+      posterImage: sanitizeCloudAssetValue(s.posterImage, '', true),
+      videoPlaceholder: sanitizeCloudAssetValue(s.videoPlaceholder, '', false),
     })
   );
 
-  return {
+  const payloadWithoutTimestamp = {
     profile: cleanProfile,
     projectOverrides: cleanProjectMap(input.projectOverrides),
     customProjects: cleanCustomProjects,
@@ -232,6 +255,17 @@ export function buildFirestoreSiteConfigPayload(
     serviceOverrides: removeUndefinedDeep(input.serviceOverrides),
     expertiseOverrides: removeUndefinedDeep(input.expertiseOverrides),
     updatedBy: uid,
+  };
+
+  const approxBytes = new TextEncoder().encode(JSON.stringify(payloadWithoutTimestamp)).length;
+  if (approxBytes > 900_000) {
+    throw new Error(
+      'Le volume total des photos dépasse la limite cloud (900 Ko). Utilisez des liens https://... pour certaines images.'
+    );
+  }
+
+  return {
+    ...payloadWithoutTimestamp,
     updatedAt: serverTimestamp(),
   };
 }
